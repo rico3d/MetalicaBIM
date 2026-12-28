@@ -1,0 +1,7 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/MetalicaBIM.App/MetalicaBIM.App.csproj" />
+    <Project Path="src/MetalicaBIM.Core/MetalicaBIM.Core.csproj" />
+    <Project Path="src/MetalicaBIM.Web/MetalicaBIM.Web.csproj" />
+  </Folder>
+</Solution>

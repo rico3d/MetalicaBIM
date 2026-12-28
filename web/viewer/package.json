@@ -1,0 +1,19 @@
+{
+  "name": "metalica-viewer",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Viewer TypeScript + Three.js do MetalicaBIM (3D, planta e elevações).",
+  "scripts": {
+    "build": "esbuild src/main.ts --bundle --minify --format=iife --target=es2020 --outfile=../../src/MetalicaBIM.Web/wwwroot/js/metalica-viewer.js",
+    "watch": "esbuild src/main.ts --bundle --format=iife --target=es2020 --outfile=../../src/MetalicaBIM.Web/wwwroot/js/metalica-viewer.js --watch",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "three": "^0.188.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.188.0",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.1.2"
+  }
+}

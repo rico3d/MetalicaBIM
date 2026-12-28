@@ -1,0 +1,463 @@
+﻿@page "/"
+@implements IDisposable
+@using MetalicaBIM.Core.Profiles
+
+<PageTitle>MetalicaBIM</PageTitle>
+
+<div class="app-shell">
+    <header class="topbar">
+        <div class="brand">
+            <div class="logo">M</div>
+            <div class="brand-name">Metalica<span>BIM</span></div>
+            <div class="brand-sep"></div>
+            <div class="brand-sub">Modelagem estrutural · Web</div>
+        </div>
+        <div class="topbar-right">
+            <button type="button"
+                    class="topbar-btn @(_snapCardOpen ? "active" : "")"
+                    title="Snaps ativos (usados em vigas e outros objetos)"
+                    @onclick="ToggleSnapCard">
+                <span class="snap-btn-dot"></span>
+                Snaps
+                <span class="snap-count">@ActiveSnapCount()</span>
+            </button>
+            <div class="offline-badge"><span class="dot"></span>Offline</div>
+            <div class="version">v0.5.0 · web</div>
+        </div>
+    </header>
+
+    <div class="workspace">
+        <aside class="sidebar">
+            <div class="sidebar-scroll">
+                <div class="side-tabs">
+                    @foreach (var tab in SidebarTabs)
+                    {
+                        var current = tab;
+                        <button type="button"
+                                class="side-tab @(_sidebarTab == current ? "active" : "")"
+                                @onclick="() => SelectSidebarTab(current)">
+                            @TabLabel(current)
+                        </button>
+                    }
+                </div>
+
+                @if (_sidebarTab == SidebarTab.Grade)
+                {
+                    <form class="panel" @onsubmit="GenerateGridAsync" @onsubmit:preventDefault>
+                        <p class="panel-intro">Defina os eixos da planta. As linhas usam rótulo inicial, quantidade e espaçamento.</p>
+
+                        <div class="card">
+                            <div class="card-head"><span class="swatch x"></span><span class="card-title">Eixos X</span><span class="card-sub">linhas verticais</span></div>
+                            <div class="form-row two">
+                                <label class="field">
+                                    <span>Rótulo inicial</span>
+                                    <input class="input" @bind="_xStart" @bind:event="oninput" maxlength="8" title="Número (ex.: 1) ou letra (ex.: A)" />
+                                </label>
+                                <label class="field">
+                                    <span>Quantidade</span>
+                                    <input class="input" @bind="_xCount" @bind:event="oninput" maxlength="3" />
+                                </label>
+                            </div>
+                            <label class="field">
+                                <span>Espaçamento (mm)</span>
+                                <input class="input" @bind="_xSpacing" @bind:event="oninput" maxlength="12" />
+                            </label>
+                        </div>
+
+                        <div class="card">
+                            <div class="card-head"><span class="swatch y"></span><span class="card-title">Eixos Y</span><span class="card-sub">linhas horizontais</span></div>
+                            <div class="form-row two">
+                                <label class="field">
+                                    <span>Rótulo inicial</span>
+                                    <input class="input" @bind="_yStart" @bind:event="oninput" maxlength="8" title="Número (ex.: 1) ou letra (ex.: A)" />
+                                </label>
+                                <label class="field">
+                                    <span>Quantidade</span>
+                                    <input class="input" @bind="_yCount" @bind:event="oninput" maxlength="3" />
+                                </label>
+                            </div>
+                            <label class="field">
+                                <span>Espaçamento (mm)</span>
+                                <input class="input" @bind="_ySpacing" @bind:event="oninput" maxlength="12" />
+                            </label>
+                        </div>
+
+                        <div class="card">
+                            <div class="card-head"><span class="swatch level"></span><span class="card-title">Níveis (Z)</span><span class="card-sub">linhas horizontais</span></div>
+                            <div class="form-row three">
+                                <label class="field">
+                                    <span>Base Z (mm)</span>
+                                    <input class="input" @bind="_levelBase" @bind:event="oninput" maxlength="12" />
+                                </label>
+                                <label class="field">
+                                    <span>Espaç. (mm)</span>
+                                    <input class="input" @bind="_levelSpacing" @bind:event="oninput" maxlength="12" />
+                                </label>
+                                <label class="field narrow">
+                                    <span>Qtd.</span>
+                                    <input class="input" @bind="_levelCount" @bind:event="oninput" maxlength="3" />
+                                </label>
+                            </div>
+                        </div>
+
+                        <button type="submit" class="btn btn-primary">Gerar grade</button>
+
+                        @if (!string.IsNullOrEmpty(_gradeError))
+                        {
+                            <div class="error-text">@_gradeError</div>
+                        }
+
+                        @if (_grid is not null)
+                        {
+                            <div class="card summary-card">
+                                <div class="caption">GRADE ATUAL</div>
+                                <div class="summary-title">Grade @_grid.XAxes.Count × @_grid.YAxes.Count · @_grid.Levels.Count @(_grid.Levels.Count == 1 ? "nível" : "níveis")</div>
+                                <div class="summary-detail">X: @_grid.XAxes[0].Label–@_grid.XAxes[^1].Label · Y: @_grid.YAxes[0].Label–@_grid.YAxes[^1].Label · @FormatMeters(_grid.WidthMm) × @FormatMeters(_grid.HeightMm) m</div>
+                                <div class="summary-detail">@LevelsSummary()</div>
+                            </div>
+                            <button type="button" class="btn btn-secondary" title="Editar rótulos, posições dos eixos e níveis" @onclick="OpenGridEditor">Editar grade</button>
+                            <button type="button" class="btn btn-secondary" @onclick="ClearAllAsync">@(_model.Count > 0 ? "Limpar grade e modelo" : "Limpar grade")</button>
+                        }
+                    </form>
+                }
+
+                @if (_sidebarTab == SidebarTab.Column)
+                {
+                    <form class="panel" @onsubmit="GenerateColumnAsync" @onsubmit:preventDefault>
+                        <div class="panel-title">Nova coluna</div>
+                        <p class="panel-desc">Cria um pilar vertical em um cruzamento da grade.</p>
+                        <p class="hint @(HasGrid ? "" : "warn")">@ColumnHintText</p>
+
+                        <div class="card">
+                            <label class="field">
+                                <span>Perfil Gerdau (W/HP)</span>
+                                <select class="input select" @bind="_columnProfileDesignation">
+                                    @foreach (var profile in GerdauProfileCatalog.All)
+                                    {
+                                        <option value="@profile.Designation">@profile.Designation</option>
+                                    }
+                                </select>
+                            </label>
+                            <div class="profile-details">@ColumnProfileDetails</div>
+                        </div>
+
+                        <div class="card">
+                            <div class="form-row two">
+                                <label class="field">
+                                    <span>Eixo X</span>
+                                    <select class="input select" @bind="_columnXLabel" disabled="@(!HasGrid)">
+                                        @foreach (var label in XLabels)
+                                        {
+                                            <option value="@label">@label</option>
+                                        }
+                                    </select>
+                                </label>
+                                <label class="field">
+                                    <span>Eixo Y</span>
+                                    <select class="input select" @bind="_columnYLabel" disabled="@(!HasGrid)">
+                                        @foreach (var label in YLabels)
+                                        {
+                                            <option value="@label">@label</option>
+                                        }
+                                    </select>
+                                </label>
+                            </div>
+                            <div class="form-row two">
+                                <label class="field">
+                                    <span>Base Z (mm)</span>
+                                    <input class="input" @bind="_columnBaseZ" @bind:event="oninput" maxlength="14" />
+                                </label>
+                                <label class="field">
+                                    <span>Topo Z (mm)</span>
+                                    <input class="input" @bind="_columnTopZ" @bind:event="oninput" maxlength="14" />
+                                </label>
+                            </div>
+                        </div>
+
+                        <button type="submit" class="btn btn-primary" disabled="@(!HasGrid)">Gerar coluna</button>
+                        @if (!string.IsNullOrEmpty(_columnError))
+                        {
+                            <div class="error-text">@_columnError</div>
+                        }
+                    </form>
+                }
+
+                @if (_sidebarTab == SidebarTab.Beam)
+                {
+                    <div class="panel">
+                        <div class="panel-title">Nova viga</div>
+                        <p class="hint @(HasGrid ? "" : "warn")">@BeamHintText</p>
+
+                        <div class="card">
+                            <label class="field">
+                                <span>Perfil Gerdau (W/HP)</span>
+                                <select class="input select" @bind="_beamProfileDesignation">
+                                    @foreach (var profile in GerdauProfileCatalog.All)
+                                    {
+                                        <option value="@profile.Designation">@profile.Designation</option>
+                                    }
+                                </select>
+                            </label>
+                            <div class="profile-details">@BeamProfileDetails</div>
+                        </div>
+
+                        <div class="card">
+                            <label class="field">
+                                <span>Plano Z na Planta (mm)</span>
+                                <input class="input" @bind="_beamPlaneZ" @bind:event="oninput" @bind:after="OnBeamPlaneZChangedAsync" disabled="@IsLevelPlanActive" maxlength="14" />
+                            </label>
+                            <div class="helper">
+                                @(IsLevelPlanActive
+                                    ? "Na Planta de nível ativa, o plano de captura é a elevação do próprio nível."
+                                    : "Elevação do plano de trabalho na Planta geral. Nas Plantas de nível, Elevações e em 3D, o Z vem do nível ou do ponto capturado.")
+                            </div>
+                        </div>
+
+                        <div class="card pick-card">
+                            <div class="card-head"><span class="swatch y"></span><span class="card-title">Criação por cliques</span></div>
+                            @if (_beamPickMode)
+                            {
+                                <div class="pick-hint">@BeamPickHint</div>
+                                @if (_beamPickHasStart)
+                                {
+                                    <button type="button" class="btn btn-secondary pick-active" @onclick="ResetCurrentBeamPickAsync">Limpar ponto inicial (Esc)</button>
+                                }
+                            }
+                            @if (!string.IsNullOrEmpty(_beamError))
+                            {
+                                <div class="error-text">@_beamError</div>
+                            }
+                        </div>
+                    </div>
+                }
+
+                @if (_sidebarTab == SidebarTab.Views)
+                {
+                    <div class="panel">
+                        <div class="panel-title">Vistas pela grade</div>
+                        <p class="panel-desc">Cria a planta geral, uma planta para cada nível e uma elevação para cada eixo X e Y.</p>
+                        <p class="hint @(HasGrid ? "" : "warn")">@ViewsHintText</p>
+
+                        <div class="card">
+                            <label class="field">
+                                <span>Profundidade das plantas de níveis (mm)</span>
+                                <input class="input" @bind="_viewsPlanDepth" @bind:event="oninput" maxlength="14" />
+                            </label>
+                            <div class="helper">± em relação à elevação de cada nível. Peças fora dessa faixa ficam ocultas na planta do nível.</div>
+                            <label class="field">
+                                <span>Profundidade das elevações (mm)</span>
+                                <input class="input" @bind="_viewsDepth" @bind:event="oninput" maxlength="14" />
+                            </label>
+                            <div class="helper">± em relação ao plano de cada eixo. Peças fora dessa faixa ficam ocultas na elevação.</div>
+                        </div>
+
+                        <button type="button" class="btn btn-primary" disabled="@(!HasGrid)" @onclick="CreateViewsAsync">Criar vistas pela grade</button>
+                        @if (!string.IsNullOrEmpty(_viewsError))
+                        {
+                            <div class="error-text">@_viewsError</div>
+                        }
+                        <div class="views-summary">@ViewsSummaryText</div>
+
+                        <div class="card">
+                            <div class="caption">PROFUNDIDADE DA VISTA ATIVA</div>
+                            <div class="depth-row">
+                                <input class="input" @bind="_activeViewDepth" @bind:event="oninput" disabled="@(!SupportsActiveDepth)" maxlength="14" @onkeydown="OnActiveDepthKeyDown" />
+                                <button type="button" class="btn btn-secondary btn-small" disabled="@(!SupportsActiveDepth)" @onclick="ApplyViewDepthAsync">Aplicar</button>
+                            </div>
+                            <div class="helper">Disponível quando uma planta de nível ou elevação está ativa. Altera somente a vista selecionada.</div>
+                        </div>
+
+                        <button type="button" class="btn btn-secondary" disabled="@(!HasGeneratedViews)" @onclick="RemoveViewsAsync">Remover vistas geradas</button>
+                    </div>
+                }
+
+                @if (_sidebarTab == SidebarTab.Model)
+                {
+                    <div class="panel">
+                        <div class="panel-title">Modelo</div>
+                        <p class="panel-desc">@ModelSummaryText</p>
+
+                        <div class="card">
+                            <div class="caption">ELEMENTOS</div>
+                            @if (ModelItems.Count == 0)
+                            {
+                                <div class="helper model-empty">Use as abas Coluna ou Viga para criar as peças.</div>
+                            }
+                            else
+                            {
+                                <div class="model-list">
+                                    @foreach (var item in ModelItems)
+                                    {
+                                        <div class="model-item">@item</div>
+                                    }
+                                </div>
+                            }
+                        </div>
+
+                        <button type="button" class="btn btn-secondary" disabled="@(_model.Count == 0)" @onclick="ClearModelAsync">Limpar modelo</button>
+                    </div>
+                }
+            </div>
+        </aside>
+
+        <main class="viewer-column">
+            <div class="view-tabs-bar">
+                <div class="view-tabs">
+                    @foreach (var view in _gridViews)
+                    {
+                        var current = view;
+                        <button type="button"
+                                class="view-tab @(ReferenceEquals(_activeView, current) ? "active" : "")"
+                                title="@BuildViewTooltip(current)"
+                                @onclick="() => ActivateGridViewAsync(current)">
+                            @current.Name
+                        </button>
+                    }
+                    <button type="button"
+                            class="view-tab @(ReferenceEquals(_activeView, ThreeDViewTag) ? "active" : "")"
+                            title="Vista 3D"
+                            @onclick="ActivateThreeDViewAsync">
+                        Visualizar 3D
+                    </button>
+                </div>
+            </div>
+
+            <div class="viewport-container">
+                <div id="viewer-host" class="viewer-host"></div>
+
+                <div class="view-chip"><span class="dot"></span>@ActiveChipText</div>
+
+                <button type="button" class="btn btn-secondary fit-btn" @onclick="FitActiveAsync">Enquadrar</button>
+
+                @if (!IsElevationActive)
+                {
+                    <div class="legend">
+                        <span class="lg-line x"></span><span>Eixos X</span>
+                        <span class="lg-line y"></span><span>Eixos Y</span>
+                        <span class="lg-swatch beam"></span><span>Vigas</span>
+                        <span class="lg-swatch column"></span><span>Colunas</span>
+                    </div>
+                }
+            </div>
+        </main>
+    </div>
+
+    <footer class="statusbar">
+        <div class="status-left">
+            <span class="status-dot @_statusKind"></span>
+            <span class="status-text @(_statusKind == "err" ? "err" : "")">@_statusText</span>
+        </div>
+        <div class="status-hint">@ActiveHintText</div>
+    </footer>
+
+    @if (_snapCardOpen)
+    {
+        <div class="snap-card" role="region" aria-label="Snaps ativos">
+            <div class="snap-card-head">
+                <div class="card-head"><span class="swatch level"></span><span class="card-title">Snaps ativos</span></div>
+                <button type="button" class="snap-close" title="Ocultar snaps" @onclick="CloseSnapCard">×</button>
+            </div>
+            <div class="helper">
+                Os estados ficam memorizados e valem para vigas e outros comandos que usam captura de pontos; alterações valem imediatamente para a captura em andamento.
+            </div>
+            <div class="snap-grid">
+                <label class="check">
+                    <input type="checkbox" @bind="_snapIntersect" @bind:after="PersistSnapSettingsAsync" />
+                    <span><strong>Nó</strong> — interseção da grade</span>
+                </label>
+                <label class="check">
+                    <input type="checkbox" @bind="_snapMidpoint" @bind:after="PersistSnapSettingsAsync" />
+                    <span><strong>Midpoint</strong> — entre nós adjacentes</span>
+                </label>
+                <label class="check">
+                    <input type="checkbox" @bind="_snapNearest" @bind:after="PersistSnapSettingsAsync" />
+                    <span><strong>Nearest</strong> — qualquer ponto da linha</span>
+                </label>
+                <label class="check">
+                    <input type="checkbox" @bind="_snapFree" @bind:after="PersistSnapSettingsAsync" />
+                    <span><strong>Free</strong> — qualquer lugar do espaço</span>
+                </label>
+            </div>
+            <div class="snap-card-foot">Ativos: @ActiveSnapNames()</div>
+        </div>
+    }
+
+    @if (_gridEditorOpen)
+    {
+        <div class="modal-backdrop">
+            <div class="modal" role="dialog" aria-modal="true" aria-label="Editar grade">
+                <div class="modal-header">
+                    <div class="panel-title">Editar grade</div>
+                    <div class="helper">Ajuste rótulos, posições dos eixos e elevações dos níveis. As peças existentes permanecem nas coordenadas atuais.</div>
+                </div>
+
+                <div class="modal-body">
+                    <div class="edit-section">
+                        <div class="card-head"><span class="swatch x"></span><span class="card-title">Eixos X</span></div>
+                        <div class="edit-grid edit-head"><span>Rótulo</span><span>Posição (mm)</span><span></span></div>
+                        @foreach (var row in _editXAxes)
+                        {
+                            <div class="edit-grid" @key="row">
+                                <input class="input input-compact" @bind="row.Label" @bind:event="oninput" maxlength="8" aria-label="Rótulo do eixo X" />
+                                <input class="input input-compact" @bind="row.Value" @bind:event="oninput" maxlength="14" aria-label="Posição do eixo X (mm)" />
+                                <button type="button" class="icon-btn" title="Remover eixo X" @onclick="() => RemoveEditRow(_editXAxes, row)">×</button>
+                            </div>
+                        }
+                        @if (_editXAxes.Count == 0)
+                        {
+                            <div class="helper">Nenhum eixo. Adicione ao menos um eixo X.</div>
+                        }
+                        <button type="button" class="btn-add" @onclick="() => AddAxisRow(_editXAxes)">+ Adicionar eixo X</button>
+                    </div>
+
+                    <div class="edit-section">
+                        <div class="card-head"><span class="swatch y"></span><span class="card-title">Eixos Y</span></div>
+                        <div class="edit-grid edit-head"><span>Rótulo</span><span>Posição (mm)</span><span></span></div>
+                        @foreach (var row in _editYAxes)
+                        {
+                            <div class="edit-grid" @key="row">
+                                <input class="input input-compact" @bind="row.Label" @bind:event="oninput" maxlength="8" aria-label="Rótulo do eixo Y" />
+                                <input class="input input-compact" @bind="row.Value" @bind:event="oninput" maxlength="14" aria-label="Posição do eixo Y (mm)" />
+                                <button type="button" class="icon-btn" title="Remover eixo Y" @onclick="() => RemoveEditRow(_editYAxes, row)">×</button>
+                            </div>
+                        }
+                        @if (_editYAxes.Count == 0)
+                        {
+                            <div class="helper">Nenhum eixo. Adicione ao menos um eixo Y.</div>
+                        }
+                        <button type="button" class="btn-add" @onclick="() => AddAxisRow(_editYAxes)">+ Adicionar eixo Y</button>
+                    </div>
+
+                    <div class="edit-section">
+                        <div class="card-head"><span class="swatch level"></span><span class="card-title">Níveis (Z)</span></div>
+                        <div class="edit-grid edit-head"><span>Rótulo</span><span>Elevação (mm)</span><span></span></div>
+                        @foreach (var row in _editLevels)
+                        {
+                            <div class="edit-grid" @key="row">
+                                <input class="input input-compact" @bind="row.Label" @bind:event="oninput" maxlength="8" aria-label="Rótulo do nível" />
+                                <input class="input input-compact" @bind="row.Value" @bind:event="oninput" maxlength="14" aria-label="Elevação do nível (mm)" />
+                                <button type="button" class="icon-btn" title="Remover nível" @onclick="() => RemoveEditRow(_editLevels, row)">×</button>
+                            </div>
+                        }
+                        @if (_editLevels.Count == 0)
+                        {
+                            <div class="helper">Nenhum nível. Adicione ao menos um nível.</div>
+                        }
+                        <button type="button" class="btn-add" @onclick="AddLevelRow">+ Adicionar nível</button>
+                    </div>
+                </div>
+
+                <div class="modal-footer">
+                    @if (!string.IsNullOrEmpty(_gridEditorError))
+                    {
+                        <div class="error-text">@_gridEditorError</div>
+                    }
+                    <div class="modal-actions">
+                        <button type="button" class="btn btn-secondary" @onclick="CloseGridEditor">Cancelar</button>
+                        <button type="button" class="btn btn-primary" @onclick="ApplyGridEditorAsync">Aplicar alterações</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    }
+</div>
